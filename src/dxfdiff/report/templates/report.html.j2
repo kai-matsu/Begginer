@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>dxfdiff report</title>
+<style>
+  :root { color-scheme: light; }
+  body { font-family: "Hiragino Sans", "Yu Gothic", Meiryo, sans-serif;
+         margin: 0; background: #f5f5f5; color: #222; }
+  header { background: #263238; color: #fff; padding: 10px 16px; }
+  header h1 { font-size: 16px; margin: 0 0 4px; }
+  header .meta { font-size: 12px; opacity: .85; }
+  .warn-badge { background: #ffb300; color: #222; border-radius: 3px;
+                padding: 1px 6px; font-size: 11px; margin-left: 8px; }
+  main { display: flex; gap: 12px; padding: 12px; align-items: flex-start; }
+  .viewer { flex: 1 1 65%; background: #fff; border: 1px solid #ddd;
+            border-radius: 4px; padding: 8px; }
+  .toolbar { display: flex; gap: 14px; align-items: center; font-size: 13px;
+             padding-bottom: 8px; flex-wrap: wrap; }
+  .legend span { display: inline-block; padding: 1px 8px; border-radius: 3px;
+                 color: #fff; font-size: 11px; margin-right: 4px; }
+  .canvas-wrap { position: relative; overflow: hidden; border: 1px solid #ccc;
+                 height: 70vh; background: #fafafa; cursor: grab; }
+  .canvas-inner { position: absolute; transform-origin: 0 0; }
+  .canvas-inner img { display: block; user-select: none; pointer-events: none; }
+  #highlight { position: absolute; border: 3px solid #ff3d00; display: none;
+               box-shadow: 0 0 0 3000px rgba(255,255,255,.25); pointer-events: none; }
+  .sidebar { flex: 1 1 35%; max-width: 480px; }
+  .sidebar h2 { font-size: 14px; margin: 0 0 6px; }
+  table { width: 100%; border-collapse: collapse; background: #fff;
+          font-size: 12px; border: 1px solid #ddd; }
+  th, td { border-bottom: 1px solid #eee; padding: 4px 6px; text-align: left; }
+  th { background: #eceff1; position: sticky; top: 0; }
+  tbody tr { cursor: pointer; }
+  tbody tr:hover { background: #e3f2fd; }
+  tbody tr.active { background: #bbdefb; }
+  .table-wrap { max-height: 70vh; overflow-y: auto; border-radius: 4px; }
+  details { font-size: 12px; margin: 0 12px 12px; background: #fff;
+            border: 1px solid #ddd; border-radius: 4px; padding: 8px 12px; }
+  details ul { margin: 6px 0; padding-left: 18px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>dxfdiff report
+    {% if warnings %}<span class="warn-badge">警告 {{ warnings|length }} 件</span>{% endif %}
+  </h1>
+  <div class="meta">
+    before: {{ before_path }} &nbsp;/&nbsp; after: {{ after_path }}
+    &nbsp;|&nbsp; 生成: {{ generated_at }}
+    &nbsp;|&nbsp; モード: {{ alignment.mode }}
+    &nbsp;|&nbsp; 位置合わせ信頼度: {{ "%.2f"|format(alignment.confidence) }}
+  </div>
+</header>
+
+<main>
+  <div class="viewer">
+    <div class="toolbar">
+      <span>
+        <label><input type="radio" name="view" value="overlay" checked> オーバーレイ</label>
+        <label><input type="radio" name="view" value="before"> 変更前</label>
+        <label><input type="radio" name="view" value="after"> 変更後</label>
+      </span>
+      <span class="legend">
+        <span style="background:#e00000">追加</span>
+        <span style="background:#0050d0">削除</span>
+        <span style="background:#666666">共通</span>
+      </span>
+      <span style="color:#666">ホイール: ズーム / ドラッグ: パン / ダブルクリック: リセット</span>
+    </div>
+    <div class="canvas-wrap" id="wrap">
+      <div class="canvas-inner" id="inner">
+        <img id="view-img" src="data:image/png;base64,{{ overlay_b64 }}"
+             width="{{ img_w }}" height="{{ img_h }}">
+        <div id="highlight"></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="sidebar">
+    <h2>差分一覧 ({{ regions|length }} 件)</h2>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr><th>ID</th><th>種類</th><th>レイヤー</th><th>変更前</th><th>変更後</th><th>信頼度</th></tr>
+        </thead>
+        <tbody>
+          {% for r in regions %}
+          <tr data-region="{{ loop.index0 }}">
+            <td>{{ r.id }}</td>
+            <td>{{ r.kind_label_ja }}</td>
+            <td>{{ r.layer }}</td>
+            <td>{{ r.before_value }}</td>
+            <td>{{ r.after_value }}</td>
+            <td>{{ "%.2f"|format(r.confidence) }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</main>
+
+<details {% if warnings %}open{% endif %}>
+  <summary>警告一覧 / 実行パラメータ</summary>
+  {% if warnings %}
+  <ul>
+    {% for w in warnings %}
+    <li>[{{ w.level }}] {{ w.code }}{% if w.file %} ({{ w.file }}){% endif %}: {{ w.message }}</li>
+    {% endfor %}
+  </ul>
+  {% else %}<p>警告はありません。</p>{% endif %}
+  <p>render_profile: <code>{{ profile_json }}</code></p>
+  <p>alignment: <code>{{ alignment_json }}</code></p>
+</details>
+
+<script>
+const IMAGES = {
+  overlay: "data:image/png;base64,{{ overlay_b64 }}",
+  before:  "data:image/png;base64,{{ before_b64 }}",
+  after:   "data:image/png;base64,{{ after_b64 }}",
+};
+const REGIONS = {{ regions_json }};
+
+const wrap = document.getElementById("wrap");
+const inner = document.getElementById("inner");
+const img = document.getElementById("view-img");
+const highlight = document.getElementById("highlight");
+let scale = 1, tx = 0, ty = 0;
+
+function apply() {
+  inner.style.transform = `translate(${tx}px, ${ty}px) scale(${scale})`;
+}
+function reset() {
+  const rect = wrap.getBoundingClientRect();
+  scale = Math.min(rect.width / {{ img_w }}, rect.height / {{ img_h }});
+  tx = (rect.width - {{ img_w }} * scale) / 2;
+  ty = (rect.height - {{ img_h }} * scale) / 2;
+  apply();
+}
+wrap.addEventListener("wheel", (e) => {
+  e.preventDefault();
+  const rect = wrap.getBoundingClientRect();
+  const mx = e.clientX - rect.left, my = e.clientY - rect.top;
+  const factor = e.deltaY < 0 ? 1.2 : 1 / 1.2;
+  tx = mx - (mx - tx) * factor;
+  ty = my - (my - ty) * factor;
+  scale *= factor;
+  apply();
+}, { passive: false });
+let dragging = null;
+wrap.addEventListener("mousedown", (e) => { dragging = { x: e.clientX - tx, y: e.clientY - ty }; });
+window.addEventListener("mousemove", (e) => {
+  if (!dragging) return;
+  tx = e.clientX - dragging.x; ty = e.clientY - dragging.y; apply();
+});
+window.addEventListener("mouseup", () => { dragging = null; });
+wrap.addEventListener("dblclick", reset);
+
+document.querySelectorAll('input[name="view"]').forEach((el) =>
+  el.addEventListener("change", () => { img.src = IMAGES[el.value]; }));
+
+document.querySelectorAll("tbody tr").forEach((tr) =>
+  tr.addEventListener("click", () => {
+    document.querySelectorAll("tbody tr").forEach((t) => t.classList.remove("active"));
+    tr.classList.add("active");
+    const r = REGIONS[Number(tr.dataset.region)];
+    const [x0, y0, x1, y1] = r.bbox_px;
+    highlight.style.display = "block";
+    highlight.style.left = (x0 - 6) + "px";
+    highlight.style.top = (y0 - 6) + "px";
+    highlight.style.width = (x1 - x0 + 12) + "px";
+    highlight.style.height = (y1 - y0 + 12) + "px";
+    // 対象領域が中央に来るようビューを移動
+    const rect = wrap.getBoundingClientRect();
+    const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+    const target = Math.min(rect.width / (x1 - x0 + 200), rect.height / (y1 - y0 + 200), 4);
+    scale = Math.max(target, 0.05);
+    tx = rect.width / 2 - cx * scale;
+    ty = rect.height / 2 - cy * scale;
+    apply();
+  }));
+
+reset();
+</script>
+</body>
+</html>

@@ -31,3 +31,50 @@ TEXT / DIMENSION など）レベルの**構造差分**を組み合わせたハ�
 > 本格的なビューアー UI（React + Canvas/WebGL）、DWG 対応、ODA / AutoCAD
 > レンダラーへの差し替えは PoC の対象外（MVP 以降）です。設計書の
 > 「将来拡張」章を参照してください。
+
+## クイックスタート
+
+```bash
+python3 -m venv .venv
+.venv/bin/pip install -e ".[dev]"
+
+# 正解ラベル付きテストセット（25ケース）を生成
+.venv/bin/python tools/gen_testset.py --out testdata
+
+# 2つの DXF を比較（出力: diff_overlay.png / diff.json / diff.csv / report.html）
+.venv/bin/dxfdiff compare testdata/mixed_01/before.dxf testdata/mixed_01/after.dxf \
+    --out result
+
+# 図面全体が平行移動・回転・縮尺変更されている場合は自動位置合わせ
+.venv/bin/dxfdiff compare before.dxf after.dxf --mode auto --out result
+
+# テストセット全体の精度評価（recall / precision / kind 正解率）
+.venv/bin/dxfdiff evaluate testdata
+
+# 単体・統合テスト
+.venv/bin/python -m pytest tests
+```
+
+その他のコマンド: `dxfdiff inspect <file>`（事前検査）、`dxfdiff layouts <file>`、
+`dxfdiff render <file> -o out.png`（単体レンダリング）。
+オプション一覧は `dxfdiff compare --help` を参照（設計書 §9）。
+
+## リポジトリ構成
+
+```
+docs/poc_design.md      設計書（本プロジェクトの仕様）
+src/dxfdiff/            本体パッケージ
+  ├─ cli.py             CLI エントリポイント（§9）
+  ├─ pipeline.py        比較パイプライン統括（§4.2）
+  ├─ inspector.py       事前検査（§6.1）
+  ├─ renderer/          CadRenderer 抽象 + EzdxfRenderer（§4.3, §6.2）
+  ├─ alignment.py       位置合わせ strict/auto（§6.3, §8.2）
+  ├─ visual_diff.py     距離許容型視覚差分（§6.4, §8.3）
+  ├─ entities/          正規化・マッチング・分類（§6.5, §6.6, §8.4）
+  ├─ integrate.py       視覚×構造の統合（§6.7）
+  ├─ evaluation.py      テストセット定量評価（§12.3）
+  └─ report/            PNG / JSON / CSV / HTML / PDF 出力（§6.8, §10）
+tools/gen_testset.py    テストセット生成（§12.2）
+tools/evaluate.py       評価スクリプトの薄いラッパー
+tests/                  単体・統合テスト（§12.1）
+```

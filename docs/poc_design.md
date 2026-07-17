@@ -608,19 +608,25 @@ before_value, after_value, visual_area_px, confidence
 出力: 3x3 相似変換行列 T, 信頼度 conf
 
 1. 縮尺差の事前チェック
-   sb, sa = 前景 bbox の対角長。ratio = sa / sb
-   |ratio - 1| > 0.02 の場合のみ縮尺推定を有効化（それ以外は scale=1 固定）
+   rb, ra = 前景画素の重心からの RMS 半径（bbox 対角長は回転で伸びるため使わない。
+   RMS 半径は回転不変）。ratio = ra / rb
+   |ratio - 1| > 0.02 の場合のみ縮尺補正を有効化（それ以外は scale=1 固定）
+
+※ 白背景・細線の CAD レンダリングは ECC の輝度勾配がほとんど立たないため、
+   以降の 2〜3 は「前景を明るく反転し、縮小＋ガウシアンぼかしを掛けた作業画像」
+   に対して実行する。
 
 2. 粗い平行移動推定
-   1/4 に縮小した float32 画像で cv2.phaseCorrelate → (dx, dy) × 4
+   縮小した作業画像（長辺 1,600px 目安）＋ Hanning 窓で cv2.phaseCorrelate
+   → (dx, dy) を縮小率で割り戻す
 
 3. ECC 微調整
    warp0 = 平行移動 (dx, dy) を初期値とする 2x3 行列
-   cv2.findTransformECC(before, after, warp0,
+   cv2.findTransformECC(before_work, after_work, warp0,
        motionType=cv2.MOTION_EUCLIDEAN,
        criteria=(EPS|COUNT, 200, 1e-6), gaussFiltSize=5)
-   縮尺推定が有効な場合は、複数スケール候補（ratio を中心に ±2% を 5 段階）で
-   ECC を実行し、相関係数が最大のものを採用する。
+   縮尺補正は手順 1 の ratio による事前スケーリングで行い、ECC 変換と合成する。
+   （複数スケール候補 ±2% × 5 段階での探索は精度が不足した場合の拡張: TODO）
 
 4. 信頼度
    conf = IoU(before_mask, warp(after_mask, T))
@@ -667,7 +673,7 @@ def visual_diff(before_img, after_img, T, params):
 | 項目 | 類似度 sim の定義 |
 |---|---|
 | レイヤー | 一致=1、不一致=0 |
-| 位置 | `exp(-d / match_tol_mm)`（d は代表点間距離 mm。既定 match_tol_mm=0.5） |
+| 位置 | `exp(-d / τ)`（d は代表点間距離 mm。τ = max(match_tol_mm, search_radius_mm / 5)、既定 10mm。※ τ=match_tol_mm (0.5mm) では数 mm の移動でスコアがほぼ 0 になり「移動」をマッチングできないため、探索半径に比例した緩い減衰とする） |
 | サイズ | `min(a,b)/max(a,b)`（半径・文字高さ・bbox 対角長など種別代表寸法） |
 | 回転 | `cos²(Δθ/2)` 相当（角度差 0°→1、90°→0.5、180°→0 ※線分は 180° 対称を考慮） |
 | 形状 | LINE: 端点距離ベース。ポリライン: 頂点数一致＋頂点列距離。円/円弧: 中心距離＋半径差 |
